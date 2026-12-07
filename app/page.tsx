@@ -21,11 +21,16 @@ type Category = (typeof CATEGORY_NAMES)[number];
 type Specs = Record<string, string | null>;
 
 interface RawProduct {
+  ID?: string | number;
   id?: string | number;
-  name: string;
-  price: number | string;
+  Name?: string;
+  name?: string;
+  Price?: number | string;
+  price?: number | string;
+  URL?: string;
   url?: string;
-  specs: string | Specs;
+  specs?: string | Specs;
+  [key: string]: unknown;
 }
 
 interface Product {
@@ -66,7 +71,7 @@ const CATEGORY_TO_API: Record<Category, string> = {
 
 const FIELDS_BY_CATEGORY: Record<Category, Field[]> = {
   Processeur: [
-    { label: "Coeurs", key: "Nombre de coeurs " },
+    { label: "Coeurs", key: "Nombre de coeurs" },
     { label: "Threads", key: "Nombre de threads" },
     { label: "Fréquence", key: "Fréquence CPU" },
     { label: "Socket", key: "Socket" },
@@ -126,8 +131,7 @@ const PAGE_SIZE = 20;
 
 const formatMAD = (n: number) => Math.round(n).toLocaleString("fr-FR");
 
-const formatPlain = (n: number) =>
-  formatMAD(n).replace(/[\u202f\u00a0]/g, " ");
+const formatPlain = (n: number) => formatMAD(n).replace(/[\u202f\u00a0]/g, " ");
 
 const formatDate = (date: Date) =>
   date.toLocaleDateString("fr-FR", {
@@ -146,11 +150,21 @@ function parseSpecs(raw: string | Specs | null | undefined): Specs {
   }
 }
 
-function normalizeProduct(raw: RawProduct): Product {
+function normalizeProduct(raw: Record<string, unknown>): Product {
+  const { ID, id, Name, name, Price, price, URL, url, specs, ...rest } = raw;
+
+  const normalizedSpecs: Specs = specs
+    ? parseSpecs(specs as string | Specs)
+    : Object.fromEntries(
+        Object.entries(rest).map(([k, v]) => [k, v == null ? null : String(v)]),
+      );
+
   return {
-    ...raw,
-    price: Number(raw.price) || 0,
-    specs: parseSpecs(raw.specs),
+    id: (ID ?? id) as string | number | undefined,
+    name: String(Name ?? name ?? ""),
+    price: Number(Price ?? price) || 0,
+    url: (URL ?? url) as string | undefined,
+    specs: normalizedSpecs,
   };
 }
 
@@ -248,7 +262,11 @@ function getIncompatibilities(selection: Selection): Issue[] {
   }
 
   const coolerSupport = cooler?.specs["Support du processeur"];
-  if (coolerSupport && cpuSocket && !coolerSupportsSocket(coolerSupport, cpuSocket)) {
+  if (
+    coolerSupport &&
+    cpuSocket &&
+    !coolerSupportsSocket(coolerSupport, cpuSocket)
+  ) {
     issues.push({
       categories: ["Refroidissement", "Processeur"],
       message: `Le refroidisseur ne supporte pas le socket du processeur (${cpuSocket})`,
@@ -333,6 +351,8 @@ function PageContent() {
   const [showRecap, setShowRecap] = useState(false);
   const [products, setProducts] = useState<Product[]>([]);
 
+  const [loading, setLoading] = useState(true);
+
   const fields = FIELDS_BY_CATEGORY[activeCategory];
   const sortOptions: Field[] = [...fields, { label: "Prix", key: "Price" }];
   const incompatibilities = getIncompatibilities(selectedByCategory);
@@ -341,16 +361,19 @@ function PageContent() {
   const activeSelection = selectedByCategory[activeCategory];
 
   useEffect(() => {
+    setLoading(true);
+    setProducts([]);
     let cancelled = false;
     fetch(
       `/api/products?category=${encodeURIComponent(CATEGORY_TO_API[activeCategory])}`,
     )
       .then((res) => res.json() as Promise<RawProduct[]>)
       .then((data) => {
+        setLoading(false);
+
         if (!cancelled) setProducts(data.map(normalizeProduct));
       })
       .catch((err) => {
-        console.error(err);
         if (!cancelled) setProducts([]);
       });
     return () => {
@@ -504,8 +527,11 @@ function PageContent() {
             </button>
           </div>
         </div>
-
-        {pageItems.length === 0 ? (
+        {loading ? (
+          <div className="loading-background">
+            <div className="loading-thumb"></div>
+          </div>
+        ) : pageItems.length === 0 ? (
           <div className="empty">
             {query !== "" ? (
               <>
@@ -524,6 +550,7 @@ function PageContent() {
               <ItemCard
                 key={(item.id ?? item.name) + "-" + i}
                 item={item}
+                fields={fields}
                 isSelected={
                   activeSelection !== null && activeSelection.id === item.id
                 }
@@ -814,11 +841,12 @@ function RecapDialog({
 
 interface ItemCardProps {
   item: Product;
+  fields: Field[];
   isSelected: boolean;
   onClick: () => void;
 }
 
-function ItemCard({ item, isSelected, onClick }: ItemCardProps) {
+function ItemCard({ item, fields, isSelected, onClick }: ItemCardProps) {
   return (
     <button
       className={"card" + (isSelected ? " is-selected" : "")}
@@ -828,14 +856,17 @@ function ItemCard({ item, isSelected, onClick }: ItemCardProps) {
       <h2 className="card-name">{item.name}</h2>
 
       <dl className="card-specs">
-        {Object.entries(item.specs).map(([label, value]) => (
-          <div className="spec" key={label}>
-            <dt>{label}</dt>
-            <dd className={value ? "" : "is-missing"}>
-              {value || "Non spécifié"}
-            </dd>
-          </div>
-        ))}
+        {fields.map(({ label, key }) => {
+          const value = item.specs[key];
+          return (
+            <div className="spec" key={key}>
+              <dt>{label}</dt>
+              <dd className={value ? "" : "is-missing"}>
+                {value || "Non spécifié"}
+              </dd>
+            </div>
+          );
+        })}
       </dl>
 
       <div className="card-foot">
@@ -860,7 +891,13 @@ function ItemCard({ item, isSelected, onClick }: ItemCardProps) {
 
 function CheckIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
       <path
         d="M3 8.5l3.2 3L13 4.5"
         stroke="currentColor"
@@ -874,7 +911,13 @@ function CheckIcon() {
 
 function CloseIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
       <path
         d="M4 4l8 8M12 4l-8 8"
         stroke="currentColor"
@@ -887,7 +930,13 @@ function CloseIcon() {
 
 function DownloadIcon() {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
       <path
         d="M8 2v8M4.5 7L8 10.5 11.5 7M3 13.5h10"
         stroke="currentColor"
@@ -901,7 +950,13 @@ function DownloadIcon() {
 
 function SearchIcon() {
   return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+    >
       <circle cx="7" cy="7" r="4.5" stroke="currentColor" strokeWidth="1.6" />
       <path
         d="M10.5 10.5L14 14"
@@ -913,10 +968,10 @@ function SearchIcon() {
   );
 }
 
-export default function Page(){
+export default function Page() {
   return (
     <Suspense fallback={<p>Loading...</p>}>
-      <PageContent/>
+      <PageContent />
     </Suspense>
-  )
+  );
 }
